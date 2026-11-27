@@ -20,7 +20,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +42,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.snorelyzer.R
 import com.example.snorelyzer.data.local.AudioRetentionPeriod
+import com.example.snorelyzer.presentation.AppDropdownMenu
 import com.example.snorelyzer.presentation.AppSnackbarVisuals
 import com.example.snorelyzer.presentation.SnackbarTone
 import com.example.snorelyzer.ui.theme.SnorelyzerTheme
@@ -150,7 +150,7 @@ private fun RetentionSetting(state: SettingsState, onAction: (SettingsAction) ->
                 Text(text = state.retentionPeriod.label(), modifier = Modifier.padding(end = 4.dp))
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null)
             }
-            DropdownMenu(
+            AppDropdownMenu(
                 expanded = state.showRetentionOptions,
                 onDismissRequest = { onAction(SettingsAction.OnDismissRetentionOptions) }
             ) {
