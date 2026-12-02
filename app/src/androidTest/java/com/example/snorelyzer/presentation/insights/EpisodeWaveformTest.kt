@@ -9,8 +9,12 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,6 +31,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.SdkSuppress
 import com.example.snorelyzer.data.local.RecordingEpisodeEntity
+import com.example.snorelyzer.data.local.RecordingEpisodeGroupEntity
 import com.example.snorelyzer.data.local.RecordingEpisodeWithDetails
 import com.example.snorelyzer.data.local.RecordingSessionEntity
 import com.example.snorelyzer.data.local.RecordingSessionWithEpisodes
@@ -34,6 +39,7 @@ import com.example.snorelyzer.data.local.SleepNight
 import com.example.snorelyzer.data.local.SleepRecordingLocalDataSource
 import com.example.snorelyzer.ml.recording.AudioClipWriteRequest
 import com.example.snorelyzer.ml.recording.OpusAudioClipWriter
+import com.example.snorelyzer.ml.recording.RecordedEventGroup
 import com.example.snorelyzer.ml.recording.RecordingEpisodeMetadata
 import com.example.snorelyzer.ml.recording.RecordingSessionMetadata
 import com.example.snorelyzer.ml.recording.WavAudioClipWriter
@@ -65,7 +71,11 @@ class EpisodeWaveformTest {
         val clips = Files.createTempDirectory(context.cacheDir.toPath(), "waveform-test").toFile()
         val store = ViewModelStore()
         try {
-            val episodes = listOf("first", "second").map { id ->
+            val groupsByEpisode = mapOf(
+                "first" to listOf(RecordedEventGroup.Snoring, RecordedEventGroup.Gasp),
+                "second" to listOf(RecordedEventGroup.Cough)
+            )
+            val episodes = groupsByEpisode.map { (id, groups) ->
                 val useOpus = opus && id == "first"
                 val writer = if (useOpus) OpusAudioClipWriter(clips) else WavAudioClipWriter(clips)
                 val clip = writer.writeClip(
@@ -89,7 +99,7 @@ class EpisodeWaveformTest {
                         sampleRate = clip.sampleRate,
                         filePath = clip.filePath
                     ),
-                    groups = emptyList(),
+                    groups = groups.map { RecordingEpisodeGroupEntity(id, it) },
                     eventSpans = emptyList()
                 )
             }
@@ -148,9 +158,29 @@ class EpisodeWaveformTest {
             composeRule.waitUntil(5_000) { viewModel.playback.value?.isPlaying == false }
 
             val secondWaveform = composeRule.onAllNodesWithContentDescription("Seek audio clip")[1]
-            secondWaveform.performScrollTo().performTouchInput { click(center) }
+            secondWaveform.performScrollTo().performTouchInput { click(Offset(width * 0.1f, centerY)) }
             composeRule.waitUntil(5_000) { viewModel.playback.value?.episodeId == "second" }
             assertFalse(viewModel.playback.value!!.isPlayRequested)
+
+            composeRule.onAllNodesWithContentDescription("Play audio")[1].performClick()
+            composeRule.waitUntil(5_000) { viewModel.playback.value?.isPlaying == true }
+            val sessionList = composeRule.onNode(hasScrollToIndexAction())
+            sessionList.performScrollToIndex(1)
+            val all = composeRule.onNode(hasText("All") and hasClickAction())
+            all.assertIsSelected()
+            composeRule.onNode(hasText("Sleep talking") and hasClickAction()).assertDoesNotExist()
+            composeRule.onNode(hasText("Cough") and hasClickAction()).performClick().assertIsSelected()
+            assertEquals("second", viewModel.playback.value?.episodeId)
+            assertEquals(true, viewModel.playback.value?.isPlayRequested)
+
+            composeRule.onNode(hasText("Gasp") and hasClickAction()).performClick().assertIsSelected()
+            composeRule.waitUntil(5_000) { viewModel.playback.value == null }
+            sessionList.performScrollToIndex(2)
+            composeRule.onAllNodesWithContentDescription("Play audio").assertCountEquals(1)
+            sessionList.performScrollToIndex(1)
+            all.performClick().assertIsSelected()
+            sessionList.performScrollToIndex(2)
+            composeRule.onAllNodesWithContentDescription("Play audio").assertCountEquals(2)
         } finally {
             composeRule.runOnUiThread { store.clear() }
             clips.deleteRecursively()

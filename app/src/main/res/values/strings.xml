@@ -46,6 +46,7 @@
     <string name="insights_busiest_hour">Busiest hour · %1$s</string>
     <string name="insights_session_active">Active</string>
     <string name="insights_session_no_sounds">No sounds detected</string>
+    <string name="insights_clip_filter_all">All</string>
     <plurals name="insights_session_clips">
         <item quantity="one">%d clip</item>
         <item quantity="other">%d clips</item>

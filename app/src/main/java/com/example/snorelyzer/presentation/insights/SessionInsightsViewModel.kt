@@ -12,9 +12,11 @@ import com.example.snorelyzer.data.local.IncompleteAudioExportException
 import com.example.snorelyzer.data.local.RecordingAudioAccess
 import com.example.snorelyzer.data.local.RecordingAudioExport
 import com.example.snorelyzer.data.local.RecordingEpisodeEntity
+import com.example.snorelyzer.data.local.RecordingEpisodeWithDetails
 import com.example.snorelyzer.data.local.SleepNight
 import com.example.snorelyzer.data.local.SleepRecordingLocalDataSource
 import com.example.snorelyzer.data.local.discardFailedAudioExport
+import com.example.snorelyzer.ml.recording.RecordedEventGroup
 import com.example.snorelyzer.ml.recording.readClipPeaks
 import java.io.File
 import java.io.IOException
@@ -51,8 +53,19 @@ data class SessionInsightsState(
     val expandedEpisodeIds: Set<String> = emptySet(),
     val audioExport: AudioExportState? = null,
     val hasExportableNightAudio: Boolean = false,
-    val openedSessionId: String? = null
+    val openedSessionId: String? = null,
+    val clipGroupFilter: RecordedEventGroup? = null
 )
+
+internal fun SleepNight.clipGroups(): Set<RecordedEventGroup> =
+    sessions.asSequence()
+        .flatMap { it.episodes.asSequence() }
+        .flatMap { it.groups.asSequence() }
+        .map { it.group }
+        .toSet()
+
+internal fun RecordingEpisodeWithDetails.matchesClipGroup(group: RecordedEventGroup?): Boolean =
+    group == null || groups.any { it.group == group }
 
 data class AudioExportState(
     val nightDate: LocalDate,
@@ -88,6 +101,7 @@ sealed interface SessionInsightsAction {
     data object OnShowDatePicker : SessionInsightsAction
     data object OnDismissDatePicker : SessionInsightsAction
     data class OnDateSelected(val date: LocalDate) : SessionInsightsAction
+    data class OnClipGroupFilterSelected(val group: RecordedEventGroup?) : SessionInsightsAction
     data class OnShowSavedSession(val save: StoppedSessionSave) : SessionInsightsAction
     data class OnTogglePlayback(val episode: RecordingEpisodeEntity) : SessionInsightsAction
     data class OnSeekPlayback(val episode: RecordingEpisodeEntity, val positionMillis: Long) : SessionInsightsAction
@@ -190,6 +204,10 @@ class SessionInsightsViewModel(
                 selectedDate = selectedNight?.date,
                 selectedNight = selectedNight,
                 selectedNightAnalytics = selectedNight?.let(::computeNightAnalytics),
+                clipGroupFilter = currentState.clipGroupFilter?.takeIf { group ->
+                    selectedNight?.date == currentState.selectedDate &&
+                        selectedNight?.clipGroups()?.contains(group) == true
+                },
                 availableDates = sleepNights.mapTo(mutableSetOf()) { it.date },
                 hasExportableNightAudio = selectedNight == previousNight && currentState.hasExportableNightAudio,
                 isLoading = selectedNight == null && sessionIdToSelect != null && saveStatus == SessionSaveStatus.Saving
@@ -198,8 +216,10 @@ class SessionInsightsViewModel(
         if (selectedNight != previousNight) refreshNightAudioAvailability()
         val currentPlayback = _playback.value
         if (currentPlayback != null) {
+            val filter = _state.value.clipGroupFilter
             val clipStillAvailable = selectedNight?.allEpisodes?.any {
-                it.episode.episodeId == currentPlayback.episodeId && it.episode.filePath != null
+                it.episode.episodeId == currentPlayback.episodeId && it.episode.filePath != null &&
+                    it.matchesClipGroup(filter)
             } == true
             if (previousNight?.date != selectedNight?.date || !clipStillAvailable) clearPlayback()
         }
@@ -251,12 +271,14 @@ class SessionInsightsViewModel(
                         selectedDate = action.date,
                         selectedNight = night,
                         selectedNightAnalytics = analytics,
+                        clipGroupFilter = currentState.clipGroupFilter.takeIf { action.date == currentState.selectedDate },
                         hasExportableNightAudio = night == currentState.selectedNight && currentState.hasExportableNightAudio,
                         isDatePickerVisible = false
                     )
                 }
                 refreshNightAudioAvailability()
             }
+            is SessionInsightsAction.OnClipGroupFilterSelected -> selectClipGroupFilter(action.group)
             is SessionInsightsAction.OnShowSavedSession -> {
                 val save = action.save
                 if (recordingSave.value?.sessionId != save.sessionId) {
@@ -268,6 +290,7 @@ class SessionInsightsViewModel(
                             selectedDate = null,
                             selectedNight = null,
                             selectedNightAnalytics = null,
+                            clipGroupFilter = null,
                             hasExportableNightAudio = false,
                             isLoading = true,
                             isDatePickerVisible = false,
@@ -307,6 +330,21 @@ class SessionInsightsViewModel(
                 }
             }
         }
+    }
+
+    private fun selectClipGroupFilter(group: RecordedEventGroup?) {
+        val current = _state.value
+        val night = current.selectedNight ?: return
+        if (group == current.clipGroupFilter || (group != null && group !in night.clipGroups())) return
+
+        val currentEpisodeId = _playback.value?.episodeId
+        if (currentEpisodeId != null) {
+            val clipStillVisible = night.allEpisodes.any {
+                it.episode.episodeId == currentEpisodeId && it.matchesClipGroup(group)
+            }
+            if (!clipStillVisible) clearPlayback()
+        }
+        _state.update { it.copy(clipGroupFilter = group) }
     }
 
     private fun refreshNightAudioAvailability() {
@@ -407,8 +445,11 @@ class SessionInsightsViewModel(
     }
 
     private inline fun withSelectedClip(episodeId: String, action: (SleepNight, RecordingEpisodeEntity) -> Unit) {
-        val night = _state.value.selectedNight ?: return
-        val episode = night.allEpisodes.firstOrNull { it.episode.episodeId == episodeId }?.episode ?: return
+        val current = _state.value
+        val night = current.selectedNight ?: return
+        val episode = night.allEpisodes.firstOrNull {
+            it.episode.episodeId == episodeId && it.matchesClipGroup(current.clipGroupFilter)
+        }?.episode ?: return
         if (episode.filePath != null) action(night, episode)
     }
 
