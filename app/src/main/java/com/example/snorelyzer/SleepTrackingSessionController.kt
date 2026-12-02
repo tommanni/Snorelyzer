@@ -3,21 +3,14 @@ package com.example.snorelyzer
 import com.example.snorelyzer.ml.AudioProcessingResult
 import com.example.snorelyzer.ml.SleepAudioProcessor
 import com.example.snorelyzer.ml.recording.AudioEventRecorder
-import com.example.snorelyzer.ml.recording.displayLabel
+import com.example.snorelyzer.ml.recording.EventFrameTimeline
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 
-data class DetectedClassUi(
-    val label: String,
-    val probabilityPercent: Int
-)
-
 data class SleepTrackingSessionState(
-    val latestStatus: String = "Waiting for audio...",
-    val latestResults: List<DetectedClassUi> = emptyList(),
     val isRunning: Boolean = false,
     val sessionStartedAtMillis: Long? = null,
     val isReconnecting: Boolean = false,
@@ -49,11 +42,13 @@ class SleepTrackingSessionController(
 
     internal val sessionMutex = Mutex()
     private var audioProcessingPipeline: SleepAudioProcessor? = null
+    private val frameTimeline = EventFrameTimeline(audioEventRecorder::onClassificationWindow)
     private val saveStatusLock = Any()
     private var saveStatusSession: Any? = null
 
     fun startSession(startedAtMillis: Long) {
         stopCurrentPipeline()
+        frameTimeline.reset()
         audioProcessingPipeline = audioProcessingPipelineFactory().also { it.reset() }
         val saveStatus = Any()
         synchronized(saveStatusLock) {
@@ -75,63 +70,31 @@ class SleepTrackingSessionController(
     fun onAudioChunk(chunk: FloatArray, chunkStartMillis: Long) {
         val pipeline = audioProcessingPipeline ?: return
         audioEventRecorder.onAudioChunk(chunk, chunkStartMillis)
-        val windowEndMillis = chunkStartMillis + chunk.size * 1_000L / audioEventRecorder.config.sampleRate
 
-        when (
-            val result = pipeline.processChunk(
-                chunk = chunk,
-                chunkStartMillis = chunkStartMillis,
-                forceInference = audioEventRecorder.shouldForceInference
-            )
-        ) {
-            is AudioProcessingResult.Skipped -> {
-                audioEventRecorder.onClassificationWindow(result.windowStartMillis, windowEndMillis, emptyList())
-                _state.update {
-                    it.copy(
-                        isReconnecting = false,
-                        latestStatus = "Listening for sleep events...",
-                        latestResults = emptyList()
-                    )
-                }
-            }
+        val result = pipeline.processChunk(
+            chunk = chunk,
+            chunkStartMillis = chunkStartMillis,
+            forceInference = audioEventRecorder.shouldForceInference || frameTimeline.hasPendingHits
+        )
+        when (result) {
+            is AudioProcessingResult.Skipped, is AudioProcessingResult.Failed ->
+                frameTimeline.onUnclassified(result.windowStartMillis)
             is AudioProcessingResult.Classified -> {
-                audioEventRecorder.onClassificationWindow(
+                frameTimeline.onClassified(
                     result.windowStartMillis,
-                    windowEndMillis,
-                    result.occurringGroupResults
+                    result.occurringGroupsByFrame
                 )
-                _state.update {
-                    it.copy(
-                        isReconnecting = false,
-                        latestStatus = if (result.occurringGroupResults.isEmpty()) {
-                            "Listening for sleep events..."
-                        } else {
-                            ""
-                        },
-                        latestResults = result.occurringGroupResults.map { groupResult ->
-                            DetectedClassUi(
-                                label = groupResult.group.displayLabel(),
-                                probabilityPercent = (groupResult.probability * 100).toInt()
-                            )
-                        }
-                    )
-                }
             }
-            is AudioProcessingResult.Failed -> {
-                audioEventRecorder.onClassificationWindow(result.windowStartMillis, windowEndMillis, emptyList())
-                _state.update {
-                    it.copy(
-                        isReconnecting = false,
-                        latestStatus = "Listening for sleep events...",
-                        latestResults = emptyList()
-                    )
-                }
-            }
+        }
+        if (_state.value.isReconnecting) {
+            _state.update { it.copy(isReconnecting = false) }
         }
     }
 
     fun onCaptureInterrupted() {
-        _state.update { it.copy(isReconnecting = true, latestResults = emptyList()) }
+        _state.update { it.copy(isReconnecting = true) }
+        frameTimeline.flush()
+        frameTimeline.reset()
         audioEventRecorder.onCaptureInterrupted()
         audioProcessingPipeline?.reset()
     }
@@ -148,7 +111,6 @@ class SleepTrackingSessionController(
         val saveToken = synchronized(saveStatusLock) {
             if (sessionId != null) {
                 _state.value = SleepTrackingSessionState(
-                    latestStatus = "Stopped",
                     hasSaveFailure = _state.value.hasSaveFailure,
                     explicitlyStoppedSession = StoppedSessionSave(sessionId, SessionSaveStatus.Saving)
                 )
@@ -174,6 +136,7 @@ class SleepTrackingSessionController(
 
         try {
             if (save) {
+                frameTimeline.flush(endedAtMillis)
                 audioEventRecorder.stopSession(
                     endedAtMillis = endedAtMillis,
                     saveFinalClipUncompressed = isManualSave,
@@ -187,13 +150,13 @@ class SleepTrackingSessionController(
             throw error
         } finally {
             try {
+                frameTimeline.reset()
                 audioEventRecorder.reset()
                 stopCurrentPipeline()
             } finally {
                 synchronized(saveStatusLock) {
                     if (!save) saveStatusSession = null
                     _state.value = SleepTrackingSessionState(
-                        latestStatus = "Stopped",
                         interruptedAtMillis = endedAtMillis.takeIf { interrupted },
                         hasSaveFailure = save && (_state.value.hasSaveFailure || status == SessionSaveStatus.Failed),
                         explicitlyStoppedSession = sessionId?.let { StoppedSessionSave(it, status) }

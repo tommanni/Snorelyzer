@@ -12,7 +12,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,11 +30,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
@@ -51,9 +52,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,7 +94,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.snorelyzer.R
@@ -105,6 +106,7 @@ import com.example.snorelyzer.data.local.RecordingSessionWithEpisodes
 import com.example.snorelyzer.ml.recording.displayLabel
 import com.example.snorelyzer.data.local.SleepNight
 import com.example.snorelyzer.ml.recording.RecordedEventGroup
+import com.example.snorelyzer.presentation.AppDropdownMenu
 import com.example.snorelyzer.presentation.AppSnackbarVisuals
 import com.example.snorelyzer.presentation.SnackbarTone
 import com.example.snorelyzer.presentation.record.RecordingWarning
@@ -307,13 +309,9 @@ fun InsightsScreen(
                                 contentDescription = stringResource(R.string.insights_night_options)
                             )
                         }
-                        DropdownMenu(
+                        AppDropdownMenu(
                             expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false },
-                            offset = DpOffset(0.dp, 4.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            onDismissRequest = { menuExpanded = false }
                         ) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.insights_export_night)) },
@@ -509,6 +507,18 @@ fun SessionInsightsScreen(
         if (selectedNight != null) {
             val timeFormats = rememberInsightsTimeFormats()
             val waveformViewport = remember { LayoutBoundsHolder() }
+            val filter = state.clipGroupFilter
+            val availableGroups = remember(selectedNight) { selectedNight.clipGroups() }
+            val visibleSessions = remember(selectedNight, filter) {
+                selectedNight.sessions.mapIndexedNotNull { index, session ->
+                    if (filter == null) {
+                        IndexedValue(index, session)
+                    } else {
+                        val episodes = session.episodes.filter { it.matchesClipGroup(filter) }
+                        if (episodes.isEmpty()) null else IndexedValue(index, session.copy(episodes = episodes))
+                    }
+                }
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize().layoutBounds(waveformViewport),
                 contentPadding = PaddingValues(bottom = 24.dp),
@@ -532,21 +542,30 @@ fun SessionInsightsScreen(
                 }
 
                 item(key = "sessions_header_${selectedNight.date}") {
-                    Text(
-                        text = "Recording Sessions",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (availableGroups.isNotEmpty()) {
+                            SessionClipFilters(
+                                availableGroups = availableGroups,
+                                selectedGroup = filter,
+                                onSelect = { onAction(SessionInsightsAction.OnClipGroupFilterSelected(it)) }
+                            )
+                        }
+                        Text(
+                            text = "Recording Sessions",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
 
-                itemsIndexed(
-                    items = selectedNight.sessions,
-                    key = { _, sessionWithEpisodes -> sessionWithEpisodes.session.sessionId }
-                ) { index, sessionWithEpisodes ->
+                items(
+                    items = visibleSessions,
+                    key = { it.value.session.sessionId }
+                ) { (index, sessionWithEpisodes) ->
                     val isCollapsed = state.collapsedSessionIds.contains(sessionWithEpisodes.session.sessionId)
                     RecordingSessionCard(
                         sessionIndex = index + 1,
@@ -566,6 +585,50 @@ fun SessionInsightsScreen(
             InsightsPlaceholder(
                 text = "Session insights content will appear here.",
                 modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionClipFilters(
+    availableGroups: Set<RecordedEventGroup>,
+    selectedGroup: RecordedEventGroup?,
+    onSelect: (RecordedEventGroup?) -> Unit
+) {
+    val groups = listOf(null) + RecordedEventGroup.entries.filter { it in availableGroups }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        groups.forEach { group ->
+            val selected = group == selectedGroup
+            val (containerColor, contentColor) = if (group == null) {
+                MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                groupColor(group)
+            }
+            FilterChip(
+                selected = selected,
+                onClick = { onSelect(group) },
+                label = {
+                    Text(
+                        text = group?.displayLabel() ?: stringResource(R.string.insights_clip_filter_all),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                leadingIcon = if (selected) {
+                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                } else {
+                    null
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = containerColor,
+                    selectedLabelColor = contentColor,
+                    selectedLeadingIconColor = contentColor
+                ),
+                shape = RoundedCornerShape(12.dp)
             )
         }
     }
@@ -1137,7 +1200,7 @@ private fun SessionInsightsScreenDarkPreview() {
     com.example.snorelyzer.ui.theme.SnorelyzerTheme(darkTheme = true) {
         Surface {
             SessionInsightsScreen(
-                state = previewSampleState,
+                state = previewSampleState.copy(clipGroupFilter = RecordedEventGroup.Gasp),
                 onAction = {},
                 playback = { previewPlayback }
             )

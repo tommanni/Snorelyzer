@@ -35,15 +35,13 @@ class SleepClassifier(context: Context) : RelevantSleepClassifier {
     override fun classifyRelevant(
         melSpectrogram: FloatArray,
         relevantClassIndices: Set<Int>
-    ): List<ClassificationResult> {
-        val probabilities = runInference(melSpectrogram)
-
-        return relevantClassIndices
-            .filter { it in probabilities.indices }
-            .map { index ->
-                ClassificationResult(index, probabilities[index])
-            }
-            .sortedByDescending { it.probability }
+    ): Map<Int, FloatArray> {
+        require(melSpectrogram.size == AudioModelConfig.MEL_TENSOR_SIZE) {
+            "Expected ${AudioModelConfig.MEL_TENSOR_SIZE} mel values, got ${melSpectrogram.size}"
+        }
+        inputBuffers[0].writeFloat(melSpectrogram)
+        model.run(inputBuffers, outputBuffers)
+        return frameProbabilities(outputBuffers[0].readFloat(), relevantClassIndices)
     }
 
     private fun validateInputShape() {
@@ -52,25 +50,10 @@ class SleepClassifier(context: Context) : RelevantSleepClassifier {
         } catch (e: Exception) {
             throw IllegalStateException(
                 "Expected ${AudioModelConfig.MODEL_ASSET} to accept " +
-                    "${AudioModelConfig.N_MELS}x${AudioModelConfig.EXPECTED_FRAMES} float input " +
-                    "(${AudioModelConfig.MEL_TENSOR_BYTES} bytes)",
+                    "[1, 1, ${AudioModelConfig.N_MELS}, ${AudioModelConfig.MEL_FRAMES}] float input",
                 e
             )
         }
-    }
-
-    private fun runInference(melSpectrogram: FloatArray): List<Float> {
-        require(melSpectrogram.size == AudioModelConfig.MEL_TENSOR_SIZE) {
-            "Expected ${AudioModelConfig.MEL_TENSOR_SIZE} mel values for " +
-                "${AudioModelConfig.N_MELS}x${AudioModelConfig.EXPECTED_FRAMES} input, got ${melSpectrogram.size}"
-        }
-
-        inputBuffers[0].writeFloat(melSpectrogram)
-        model.run(inputBuffers, outputBuffers)
-        val logits = outputBuffers[0].readFloat()
-
-        // Apply sigmoid to convert logits to probabilities
-        return logits.map { 1.0f / (1.0f + exp(-it)) }
     }
 
     override fun close() {
@@ -80,4 +63,22 @@ class SleepClassifier(context: Context) : RelevantSleepClassifier {
         model.close()
         environment.close()
     }
+}
+
+internal fun frameProbabilities(
+    logits: FloatArray,
+    relevantClassIndices: Set<Int>
+): Map<Int, FloatArray> {
+    val classes = AudioModelConfig.OUTPUT_CLASSES
+    val frames = AudioModelConfig.OUTPUT_FRAMES
+    require(logits.size == classes * frames) {
+        "Expected [1, $classes, $frames] frame logits, got ${logits.size} values"
+    }
+
+    return relevantClassIndices
+        .associateWith { index ->
+            require(index in 0 until classes) { "Class index $index is outside the fmn06 output" }
+            val start = index * frames
+            FloatArray(frames) { frame -> 1f / (1f + exp(-logits[start + frame])) }
+        }
 }

@@ -7,11 +7,13 @@ import com.example.snorelyzer.data.local.AudioExportDestination
 import com.example.snorelyzer.data.local.AudioExportFormat
 import com.example.snorelyzer.data.local.RecordingAudioAccess
 import com.example.snorelyzer.data.local.RecordingEpisodeEntity
+import com.example.snorelyzer.data.local.RecordingEpisodeGroupEntity
 import com.example.snorelyzer.data.local.RecordingEpisodeWithDetails
 import com.example.snorelyzer.data.local.RecordingSessionEntity
 import com.example.snorelyzer.data.local.RecordingSessionWithEpisodes
 import com.example.snorelyzer.data.local.SleepNight
 import com.example.snorelyzer.data.local.SleepRecordingLocalDataSource
+import com.example.snorelyzer.ml.recording.RecordedEventGroup
 import com.example.snorelyzer.ml.recording.RecordingEpisodeMetadata
 import com.example.snorelyzer.ml.recording.RecordingSessionMetadata
 import com.example.snorelyzer.presentation.record.MainDispatcherRule
@@ -188,6 +190,29 @@ class SessionInsightsViewModelTest {
     }
 
     @Test
+    fun `clip filter resets when changing nights or losing its last match`() = runTest {
+        val group = RecordedEventGroup.Snoring
+        val latest = nightWithClip(LocalDate.of(2026, 6, 10), "latest", group)
+        val older = nightWithClip(latest.date.minusDays(1), "older", group)
+        val viewModel = SessionInsightsViewModel(localDataSource, FakePlayer())
+        sleepNights.emit(listOf(latest, older))
+
+        viewModel.onAction(SessionInsightsAction.OnClipGroupFilterSelected(group))
+        assertEquals(group, viewModel.state.value.clipGroupFilter)
+        viewModel.onAction(SessionInsightsAction.OnDateSelected(older.date))
+        assertNull(viewModel.state.value.clipGroupFilter)
+
+        viewModel.onAction(SessionInsightsAction.OnClipGroupFilterSelected(group))
+        sleepNights.emit(listOf(latest, older))
+        assertEquals(group, viewModel.state.value.clipGroupFilter)
+
+        sleepNights.emit(listOf(latest, sleepNight(older.date, "older")))
+        assertNull(viewModel.state.value.clipGroupFilter)
+        viewModel.onAction(SessionInsightsAction.OnClipGroupFilterSelected(group))
+        assertNull(viewModel.state.value.clipGroupFilter)
+    }
+
+    @Test
     fun `toggle session collapse toggles collapsed state for session id`() = runTest {
         val viewModel = SessionInsightsViewModel(localDataSource, FakePlayer())
 
@@ -260,14 +285,18 @@ class SessionInsightsViewModelTest {
     }
 
     @Test
-    fun `export uses the night requested before opening the picker`() = runTest {
-        val latest = nightWithClip(LocalDate.of(2026, 6, 10), "latest")
+    fun `export uses the full night requested before opening the picker`() = runTest {
+        val date = LocalDate.of(2026, 6, 10)
+        val snoring = nightWithClip(date, "latest", RecordedEventGroup.Snoring)
+        val cough = nightWithClip(date, "cough", RecordedEventGroup.Cough)
+        val latest = snoring.copy(sessions = snoring.sessions + cough.sessions)
         val older = nightWithClip(LocalDate.of(2026, 6, 9), "older")
         val audioAccess = RecordingAudioAccess()
         val viewModel = SessionInsightsViewModel(localDataSource, FakePlayer(), audioAccess)
         sleepNights.emit(listOf(latest, older))
         advanceUntilIdle()
 
+        viewModel.onAction(SessionInsightsAction.OnClipGroupFilterSelected(RecordedEventGroup.Snoring))
         viewModel.onAction(SessionInsightsAction.OnExportNight)
         assertEquals(
             SessionInsightsEvent.ChooseExportDestination(AudioExportFormat.Zip, "Snorelyzer-2026-06-10.zip"),
@@ -285,11 +314,13 @@ class SessionInsightsViewModelTest {
         }
         viewModel.onAction(SessionInsightsAction.OnExportDestinationResult(destination))
 
-        assertEquals(SessionInsightsEvent.AudioSaved(AudioExportFormat.Zip, 1, 0), viewModel.events.first())
+        assertEquals(SessionInsightsEvent.AudioSaved(AudioExportFormat.Zip, 2, 0), viewModel.events.first())
         audioAccess.tryExpire(latest.date).use { assertNotNull(it) }
         ZipInputStream(output.toByteArray().inputStream()).use { archive ->
             assertTrue(archive.nextEntry.name.startsWith("session-01/"))
             assertEquals("latest", archive.readBytes().decodeToString())
+            assertTrue(archive.nextEntry.name.startsWith("session-02/"))
+            assertEquals("cough", archive.readBytes().decodeToString())
             assertNull(archive.nextEntry)
         }
         assertEquals(older.date, viewModel.state.value.selectedDate)
@@ -329,12 +360,12 @@ class SessionInsightsViewModelTest {
         assertFalse(viewModel.state.value.hasExportableNightAudio)
     }
 
-    private fun nightWithClip(date: LocalDate, sessionId: String): SleepNight {
+    private fun nightWithClip(date: LocalDate, sessionId: String, vararg groups: RecordedEventGroup): SleepNight {
         val audio = files.newFile("$sessionId.wav").apply { writeText(sessionId) }
         val session = sleepNight(date, sessionId).sessions.single()
         val episode = RecordingEpisodeWithDetails(
             episode = RecordingEpisodeEntity("$sessionId-clip", sessionId, 0, 500, 500, 16_000, audio.absolutePath),
-            groups = emptyList(),
+            groups = groups.map { RecordingEpisodeGroupEntity("$sessionId-clip", it) },
             eventSpans = emptyList()
         )
         return SleepNight(date, listOf(session.copy(episodes = listOf(episode))))
