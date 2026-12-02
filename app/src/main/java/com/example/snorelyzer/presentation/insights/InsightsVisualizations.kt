@@ -1,12 +1,12 @@
 package com.example.snorelyzer.presentation.insights
 
+import android.text.format.DateUtils
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,14 +37,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -54,6 +61,8 @@ import com.example.snorelyzer.ml.recording.displayLabel
 import com.example.snorelyzer.ui.theme.SnorelyzerTheme
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -485,12 +494,31 @@ private fun SoundBreakdownPill(
 }
 
 @Composable
-fun MultiNightTrendCard(
+internal fun MultiNightTrendCard(
     analytics: MultiNightAnalytics,
     selectedDate: LocalDate?,
     onSelectDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val latestDate = analytics.nightTrends.lastOrNull()?.date ?: return
+    val firstDate = latestDate.minusDays(WeeklyTrendNightCount - 1L)
+    val selectedNight = analytics.nightTrends.firstOrNull { it.date == selectedDate }
+        ?: analytics.nightTrends.last()
+    val locale = LocalConfiguration.current.locales[0]
+    val context = LocalContext.current
+    val dateFormatter = remember(locale) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    }
+    val weekLabel = remember(context, locale, firstDate, latestDate) {
+        val zoneId = ZoneId.systemDefault()
+        DateUtils.formatDateRange(
+            context,
+            firstDate.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli(),
+            latestDate.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli(),
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH
+        )
+    }
+
     ElevatedCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -499,133 +527,97 @@ fun MultiNightTrendCard(
         )
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Weekly Trends",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.insights_weekly_trends),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = weekLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 SoundSeverityBadge(severity = analytics.overallSeverity)
             }
 
-            // Trend Column Bar Chart
-            if (analytics.nightTrends.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(horizontal = 12.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.Bottom
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    analytics.nightTrends.forEach { trendItem ->
-                        val isSelected = trendItem.date == selectedDate
-                        TrendBarColumn(
-                            item = trendItem,
-                            isSelected = isSelected,
-                            onClick = { onSelectDate(trendItem.date) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.insights_sound_score),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = selectedNight.date.format(dateFormatter),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.insights_score_out_of_100, selectedNight.snoreScore),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    WeeklySoundScoreChart(
+                        firstDate = firstDate,
+                        nights = analytics.nightTrends,
+                        selectedDate = selectedNight.date,
+                        onSelectDate = onSelectDate
+                    )
                 }
             }
 
-            // Summary metrics row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OverviewMetricItem(
                     label = stringResource(R.string.insights_average_sound_score),
-                    value = "${analytics.avgSnoreScore}/100"
+                    value = stringResource(R.string.insights_score_out_of_100, analytics.avgSnoreScore),
+                    modifier = Modifier.weight(1f)
                 )
                 OverviewMetricItem(
-                    label = "Avg. Snore Time",
-                    value = formatDuration(analytics.avgSnoreDurationMillis)
+                    label = stringResource(R.string.insights_average_snore_time),
+                    value = formatDuration(analytics.avgSnoreDurationMillis),
+                    modifier = Modifier.weight(1f)
                 )
                 OverviewMetricItem(
-                    label = "Avg. Sleep Time",
-                    value = formatDuration(analytics.avgSleepDurationMillis)
+                    label = stringResource(R.string.insights_average_sleep_time),
+                    value = formatDuration(analytics.avgSleepDurationMillis),
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
     }
 }
-
-@Composable
-private fun TrendBarColumn(
-    item: NightTrendItem,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val fraction = (item.snoreScore / 100f).coerceIn(0.08f, 1f)
-    val animatedHeight by animateFloatAsState(
-        targetValue = fraction,
-        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-        label = "trend_bar_height"
-    )
-
-    val (barColor, _) = severityColors(item.severity)
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp, horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = item.snoreScore.toString(),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Box(
-            modifier = Modifier
-                .width(18.dp)
-                .height(72.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(
-                    if (isSelected) {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainer
-                    }
-                ),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            val columnHeight = (68 * animatedHeight).dp
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(columnHeight)
-                    .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
-                    .background(if (isSelected) MaterialTheme.colorScheme.primary else barColor)
-            )
-        }
-
-        Text(
-            text = item.dayLabel,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-
 
 @Composable
 private fun OverviewMetricItem(
@@ -641,14 +633,50 @@ private fun OverviewMetricItem(
             text = value,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
         )
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
     }
+}
+
+@Preview(name = "Weekly Trends - Light")
+@Preview(name = "Weekly Trends - Dark", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun WeeklyTrendsPreview() {
+    SnorelyzerTheme(darkTheme = androidx.compose.foundation.isSystemInDarkTheme()) {
+        Surface(modifier = Modifier.padding(16.dp)) {
+            MultiNightTrendCard(
+                analytics = previewWeeklyTrendAnalytics,
+                selectedDate = previewWeeklyTrendAnalytics.nightTrends.last().date,
+                onSelectDate = {}
+            )
+        }
+    }
+}
+
+internal val previewWeeklyTrendAnalytics: MultiNightAnalytics by lazy {
+    val firstDate = LocalDate.of(2026, 10, 31)
+    MultiNightAnalytics(
+        totalNights = 5,
+        avgSleepDurationMillis = 25_200_000L,
+        avgSnoreDurationMillis = 2_280_000L,
+        avgSnoreScore = 33,
+        overallSeverity = SnoreSeverity.Mild,
+        soundTotals = emptyMap(),
+        nightTrends = listOf(
+            NightTrendItem(firstDate, 42, 3_900_000L, 24_000_000L, 30, SnoreSeverity.Moderate),
+            NightTrendItem(firstDate.plusDays(1), 0, 0L, 23_400_000L, 0, SnoreSeverity.Quiet),
+            NightTrendItem(firstDate.plusDays(3), 61, 4_200_000L, 25_800_000L, 47, SnoreSeverity.Severe),
+            NightTrendItem(firstDate.plusDays(4), 25, 1_500_000L, 24_600_000L, 24, SnoreSeverity.Mild),
+            NightTrendItem(firstDate.plusDays(6), 37, 1_800_000L, 28_200_000L, 35, SnoreSeverity.Moderate)
+        )
+    )
 }
 
 @Composable

@@ -38,6 +38,12 @@
     <string name="insights_choose_night">Choose night</string>
     <string name="insights_sound_score">Sound Score</string>
     <string name="insights_average_sound_score">Avg. Sound Score</string>
+    <string name="insights_weekly_trends">Weekly Trends</string>
+    <string name="insights_score_out_of_100">%1$d/100</string>
+    <string name="insights_average_snore_time">Avg. Snore Time</string>
+    <string name="insights_average_sleep_time">Avg. Sleep Time</string>
+    <string name="insights_weekly_sound_score_chart">Weekly sound score chart</string>
+    <string name="insights_night_score_description">%1$s, sound score %2$d out of 100</string>
     <string name="insights_sound_severity_quiet">Quiet</string>
     <string name="insights_sound_severity_low">Low disturbance</string>
     <string name="insights_sound_severity_moderate">Moderate disturbance</string>

@@ -109,7 +109,7 @@ class SessionAnalyticsTest {
     }
 
     @Test
-    fun `computeMultiNightAnalytics aggregates multiple nights properly`() {
+    fun `weekly trends include the first night and exclude recordings outside the calendar week`() {
         val date1 = LocalDate.of(2026, 11, 5)
         val date2 = LocalDate.of(2026, 11, 6)
         val startMillis1 = 1762377600000L
@@ -134,10 +134,13 @@ class SessionAnalyticsTest {
             )
         )
 
-        val multi = computeMultiNightAnalytics(listOf(night2, night1), zoneId)
+        val firstNight = night1.copy(date = date2.minusDays(6))
+        val earlierNight = night1.copy(date = date2.minusDays(7))
+        val multi = computeMultiNightAnalytics(listOf(firstNight, earlierNight, night2), zoneId)
 
         assertEquals(2, multi.totalNights)
-        assertEquals(2, multi.nightTrends.size)
+        assertEquals(listOf(firstNight.date, night2.date), multi.nightTrends.map { it.date })
+        assertEquals(27_000_000L, multi.avgSleepDurationMillis)
         assertEquals(0, multi.avgSnoreScore)
     }
 

@@ -7,9 +7,6 @@ import com.example.snorelyzer.ml.recording.RecordedEventGroup
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
-import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class SnoreSeverity(@field:StringRes val titleRes: Int) {
@@ -47,8 +44,6 @@ data class NightAnalytics(
 
 data class NightTrendItem(
     val date: LocalDate,
-    val dayLabel: String,
-    val dateLabel: String,
     val snoreScore: Int,
     val snoreDurationMillis: Long,
     val totalSleepDurationMillis: Long,
@@ -65,6 +60,8 @@ data class MultiNightAnalytics(
     val soundTotals: Map<RecordedEventGroup, Int>,
     val nightTrends: List<NightTrendItem>
 )
+
+internal const val WeeklyTrendNightCount = 7
 
 fun computeNightAnalytics(
     night: SleepNight,
@@ -224,15 +221,14 @@ fun computeMultiNightAnalytics(
         )
     }
 
+    val latestDate = nights.maxOf { it.date }
+    val firstDate = latestDate.minusDays(WeeklyTrendNightCount - 1L)
+    val weeklyNights = nights.filter { it.date >= firstDate }.sortedBy { it.date }
     val nowMillis = System.currentTimeMillis()
-    val nightAnalyticsList = nights.map { night ->
+    val nightAnalyticsList = weeklyNights.map { night ->
         val analytics = computeNightAnalytics(night, nowMillis, zoneId)
-        val dayOfWeek = night.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
-        val dateFormatter = DateTimeFormatter.ofPattern("M/d", Locale.getDefault())
         NightTrendItem(
             date = night.date,
-            dayLabel = dayOfWeek,
-            dateLabel = night.date.format(dateFormatter),
             snoreScore = analytics.snoreScore,
             snoreDurationMillis = analytics.totalSnoreDurationMillis,
             totalSleepDurationMillis = analytics.totalSleepDurationMillis,
@@ -241,7 +237,7 @@ fun computeMultiNightAnalytics(
         )
     }
 
-    val totalNights = nights.size
+    val totalNights = weeklyNights.size
     val avgSleepDuration = nightAnalyticsList.map { it.totalSleepDurationMillis }.average().toLong()
     val avgSnoreDuration = nightAnalyticsList.map { it.snoreDurationMillis }.average().toLong()
     val avgScore = nightAnalyticsList.map { it.snoreScore }.average().roundToInt()
@@ -254,7 +250,7 @@ fun computeMultiNightAnalytics(
     }
 
     val soundTotals = mutableMapOf<RecordedEventGroup, Int>()
-    nights.forEach { night ->
+    weeklyNights.forEach { night ->
         night.allEpisodes.forEach { ep ->
             ep.groups.forEach { g ->
                 soundTotals[g.group] = (soundTotals[g.group] ?: 0) + 1
@@ -269,7 +265,6 @@ fun computeMultiNightAnalytics(
         avgSnoreScore = avgScore,
         overallSeverity = overallSeverity,
         soundTotals = soundTotals,
-        // Order oldest to newest for trend graphs (left to right)
-        nightTrends = nightAnalyticsList.take(7).reversed()
+        nightTrends = nightAnalyticsList
     )
 }

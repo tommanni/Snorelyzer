@@ -22,7 +22,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -65,7 +64,7 @@ class AnalyticsInsightsViewModelTest {
     }
 
     @Test
-    fun `selecting trend date updates state`() = runTest {
+    fun `trend selection persists while recorded and falls back when it leaves the week`() = runTest {
         val date1 = LocalDate.of(2026, 11, 5)
         val date2 = LocalDate.of(2026, 11, 6)
         val night1 = createTestNight(date1, 1762377600000L)
@@ -77,6 +76,19 @@ class AnalyticsInsightsViewModelTest {
 
         viewModel.onAction(AnalyticsInsightsAction.OnSelectTrendNight(date1))
         assertEquals(date1, viewModel.state.value.selectedTrendDate)
+
+        sleepNights.emit(listOf(night2, night1))
+        advanceUntilIdle()
+        assertEquals(date1, viewModel.state.value.selectedTrendDate)
+
+        val date3 = date1.plusDays(7)
+        val night3 = createTestNight(date3, 1762377600000L + 7 * 86400000L)
+        sleepNights.emit(listOf(night3, night2, night1))
+        advanceUntilIdle()
+        assertEquals(date3, viewModel.state.value.selectedTrendDate)
+
+        viewModel.onAction(AnalyticsInsightsAction.OnSelectTrendNight(date3.minusDays(2)))
+        assertEquals(date3, viewModel.state.value.selectedTrendDate)
     }
 
     private fun createTestNight(date: LocalDate, startMillis: Long): SleepNight {

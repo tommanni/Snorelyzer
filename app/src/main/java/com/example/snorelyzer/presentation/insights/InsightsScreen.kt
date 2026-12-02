@@ -1249,14 +1249,12 @@ private fun AnalyticsInsightsScreenLightPreview() {
 }
 
 private val previewAnalyticsSampleState: AnalyticsInsightsState by lazy {
-    val date = LocalDate.of(2026, 11, 6)
     val night = previewSampleState.selectedNight!!
-    val multi = computeMultiNightAnalytics(listOf(night))
     AnalyticsInsightsState(
         isLoading = false,
         sleepNights = listOf(night),
-        multiNightAnalytics = multi,
-        selectedTrendDate = date
+        multiNightAnalytics = previewWeeklyTrendAnalytics,
+        selectedTrendDate = night.date
     )
 }
 

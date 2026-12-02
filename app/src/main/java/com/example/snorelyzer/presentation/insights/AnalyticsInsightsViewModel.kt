@@ -45,7 +45,9 @@ class AnalyticsInsightsViewModel(
                         isLoading = false,
                         sleepNights = sleepNights,
                         multiNightAnalytics = analytics,
-                        selectedTrendDate = currentState.selectedTrendDate
+                        selectedTrendDate = currentState.selectedTrendDate?.takeIf { selectedDate ->
+                            analytics.nightTrends.any { it.date == selectedDate }
+                        }
                             ?: analytics.nightTrends.lastOrNull()?.date
                     )
                 }
@@ -56,7 +58,13 @@ class AnalyticsInsightsViewModel(
     fun onAction(action: AnalyticsInsightsAction) {
         when (action) {
             is AnalyticsInsightsAction.OnSelectTrendNight -> {
-                _state.update { it.copy(selectedTrendDate = action.date) }
+                _state.update { state ->
+                    if (state.multiNightAnalytics.nightTrends.any { it.date == action.date }) {
+                        state.copy(selectedTrendDate = action.date)
+                    } else {
+                        state
+                    }
+                }
             }
         }
     }
